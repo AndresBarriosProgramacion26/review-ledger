@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -691,6 +692,208 @@ class AgRlTriageRegressionTests(unittest.TestCase):
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 1)
             self.assertIn("sample_size", res.stderr)
+
+
+def _schema_regex(pattern: str) -> re.Pattern[str]:
+    """Compile an ECMA-262 JSON Schema regex pattern using Python's ASCII semantics."""
+    py_pat = pattern.replace(r"\u0000", r"\x00").replace(r"\u001f", r"\x1f").replace(r"\u0020", r"\x20")
+    if py_pat.startswith("^"):
+        py_pat = r"\A" + py_pat[1:]
+    if py_pat.endswith("$") and not py_pat.endswith(r"\$"):
+        py_pat = py_pat[:-1] + r"\Z"
+    return re.compile(py_pat, re.ASCII)
+
+
+def _matches_json_type(value: object, expected: str) -> bool:
+    if expected == "null":
+        return value is None
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    raise AssertionError(f"Unsupported schema type {expected!r}")
+
+
+def _validate_against_schema(
+    instance: object,
+    schema: dict[str, object],
+    defs: dict[str, dict[str, object]] | None = None,
+) -> list[str]:
+    """Validate *instance* against the Draft 2020-12 subset used by exported schemas."""
+    if defs is None:
+        raw_defs = schema.get("$defs")
+        defs = raw_defs if isinstance(raw_defs, dict) else {}
+
+    errors: list[str] = []
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        assert isinstance(ref, str) and ref.startswith("#/$defs/")
+        target = defs[ref.removeprefix("#/$defs/")]
+        return _validate_against_schema(instance, target, defs)
+
+    if "const" in schema and instance != schema["const"]:
+        errors.append(f"expected const {schema['const']!r}, got {instance!r}")
+    if "enum" in schema:
+        allowed = schema["enum"]
+        assert isinstance(allowed, list)
+        if instance not in allowed:
+            errors.append(f"expected one of {allowed!r}, got {instance!r}")
+    if "type" in schema:
+        expected_types = schema["type"]
+        type_list = [expected_types] if isinstance(expected_types, str) else list(expected_types)
+        if not any(_matches_json_type(instance, t) for t in type_list):
+            errors.append(f"expected type {expected_types!r}, got {type(instance).__name__}")
+            return errors
+
+    if isinstance(instance, str) and "pattern" in schema:
+        pat = schema["pattern"]
+        assert isinstance(pat, str)
+        if not _schema_regex(pat).search(instance):
+            errors.append(f"{instance!r} does not match pattern {pat!r}")
+
+    if isinstance(instance, list):
+        if "minItems" in schema and len(instance) < int(schema["minItems"]):  # type: ignore[arg-type]
+            errors.append(f"expected at least {schema['minItems']} items")
+        if "items" in schema and isinstance(schema["items"], dict):
+            for idx, item in enumerate(instance):
+                for err in _validate_against_schema(item, schema["items"], defs):
+                    errors.append(f"[{idx}]: {err}")
+
+    if isinstance(instance, dict):
+        for req in schema.get("required", []):  # type: ignore[union-attr]
+            if req not in instance:
+                errors.append(f"missing required key {req!r}")
+        for key, deps in schema.get("dependentRequired", {}).items():  # type: ignore[union-attr]
+            if key in instance:
+                for dep in deps:
+                    if dep not in instance:
+                        errors.append(f"key {key!r} requires {dep!r}")
+        props = schema.get("properties", {})
+        if isinstance(props, dict):
+            for key, subschema in props.items():
+                if key in instance and isinstance(subschema, dict):
+                    for err in _validate_against_schema(instance[key], subschema, defs):
+                        errors.append(f".{key}: {err}")
+    return errors
+
+
+class SchemaExportTests(unittest.TestCase):
+    """JSON Schema Draft 2020-12 export and alignment with ``triage.validate()``."""
+
+    def test_exported_schemas_declare_draft_2020_12(self) -> None:
+        exported = triage.export_schemas()
+        self.assertEqual(set(exported), {triage.FINDINGS_SCHEMA, triage.CHECKS_SCHEMA})
+        for key, schema in exported.items():
+            self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+            self.assertEqual(schema["title"], key)
+        self.assertEqual(triage.export_schemas("findings"), exported[triage.FINDINGS_SCHEMA])
+        self.assertEqual(triage.export_schemas("checks"), exported[triage.CHECKS_SCHEMA])
+
+    def test_valid_fixtures_pass_both_validate_and_schema(self) -> None:
+        f_schema = triage.findings_json_schema()
+        c_schema = triage.checks_json_schema()
+        c_legacy_schema = triage.checks_json_schema(legacy=True)
+
+        repo_root = Path(__file__).resolve().parents[1]
+        ex_f, _ = triage.load(repo_root / "examples" / "records" / "REV-001.findings.md")
+        ex_c, _ = triage.load(repo_root / "examples" / "records" / "CHK-001.checks.md")
+
+        bound_checks = copy.deepcopy(CHECKS)
+        bound_checks["findings_sha256"] = "a" * 64
+        bound_checks["subject_commit"] = "d069a6f"
+
+        minimal_findings = {
+            "schema": "review-findings/1",
+            "review_id": "REV-0",
+            "reader": "reviewer-a",
+            "subject": {"commit": "abc1234", "files": ["a b.py"]},
+            "findings": [],
+        }
+
+        for doc in (FINDINGS, ex_f, minimal_findings):
+            self.assertEqual(triage.validate(doc), triage.FINDINGS_SCHEMA)
+            self.assertEqual(_validate_against_schema(doc, f_schema), [])
+
+        for doc in (bound_checks, ex_c):
+            self.assertEqual(triage.validate(doc), triage.CHECKS_SCHEMA)
+            self.assertEqual(_validate_against_schema(doc, c_schema), [])
+
+        self.assertEqual(triage.validate(CHECKS, legacy=True), triage.CHECKS_SCHEMA)
+        self.assertEqual(_validate_against_schema(CHECKS, c_legacy_schema), [])
+
+    def test_invalid_fixtures_fail_both_validate_and_schema(self) -> None:
+        f_schema = triage.findings_json_schema()
+        c_schema = triage.checks_json_schema()
+        c_legacy_schema = triage.checks_json_schema(legacy=True)
+
+        bound_checks = copy.deepcopy(CHECKS)
+        bound_checks["findings_sha256"] = "a" * 64
+        bound_checks["subject_commit"] = "d069a6f"
+
+        bad_findings_cases: list[tuple[str, dict]] = []
+        for label, mutator in (
+            ("wrong_schema", lambda d: d.__setitem__("schema", "other/1")),
+            ("bad_review_id", lambda d: d.__setitem__("review_id", "bad id")),
+            ("trailing_newline_id", lambda d: d.__setitem__("review_id", "REV-9\n")),
+            ("blank_reader", lambda d: d.__setitem__("reader", "   ")),
+            ("empty_files", lambda d: d["subject"].__setitem__("files", [])),
+            ("blank_file_entry", lambda d: d["subject"].__setitem__("files", ["  "])),
+            ("missing_commit", lambda d: d["subject"].pop("commit")),
+            ("bad_finding_id", lambda d: d["findings"][0].__setitem__("finding_id", "has space")),
+            ("bad_file_line_zero", lambda d: d["findings"][0].__setitem__("file_line", "src/a.py:0")),
+            ("bad_file_line_space", lambda d: d["findings"][0].__setitem__("file_line", " src/a.py")),
+            ("bad_severity", lambda d: d["findings"][0].__setitem__("severity", "urgent")),
+            ("blank_claim", lambda d: d["findings"][0].__setitem__("claim", " ")),
+            ("bad_verdict", lambda d: d["findings"][0].__setitem__("verdict", "maybe")),
+            ("bad_patch_type", lambda d: d["findings"][0].__setitem__("patch", 3)),
+            ("missing_patch", lambda d: d["findings"][1].pop("patch")),
+            ("bad_decision_relevant", lambda d: d["findings"][0].__setitem__("decision_relevant", "yes")),
+            ("finding_not_object", lambda d: d["findings"].__setitem__(0, "bad")),
+        ):
+            doc = copy.deepcopy(FINDINGS)
+            mutator(doc)
+            bad_findings_cases.append((label, doc))
+
+        for label, doc in bad_findings_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(triage.FormatError):
+                    triage.validate(doc)
+                self.assertNotEqual(_validate_against_schema(doc, f_schema), [])
+
+        bad_checks_cases: list[tuple[str, dict]] = []
+        for label, mutator in (
+            ("missing_sha256", lambda d: d.pop("findings_sha256")),
+            ("bad_sha256", lambda d: d.__setitem__("findings_sha256", "z" * 64)),
+            ("bad_commit_hex", lambda d: d.__setitem__("subject_commit", "short")),
+            ("bad_checks_review", lambda d: d.__setitem__("checks_review", "bad id")),
+            ("bad_check_verdict", lambda d: d["checks"][0].__setitem__("verdict", "skip")),
+            ("blank_check_reason", lambda d: d["checks"][0].__setitem__("reason", "")),
+            ("bad_check_file_line", lambda d: d["checks"][0].__setitem__("file_line", "a.py:0")),
+            ("new_finding_bad_patch", lambda d: d["new_findings"][0].__setitem__("patch", 42)),
+        ):
+            doc = copy.deepcopy(bound_checks)
+            mutator(doc)
+            bad_checks_cases.append((label, doc))
+
+        for label, doc in bad_checks_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(triage.FormatError):
+                    triage.validate(doc)
+                self.assertNotEqual(_validate_against_schema(doc, c_schema), [])
+
+        partial_legacy = copy.deepcopy(CHECKS)
+        partial_legacy["subject_commit"] = "d069a6f"
+        with self.assertRaises(triage.FormatError):
+            triage.validate(partial_legacy, legacy=True)
+        self.assertNotEqual(_validate_against_schema(partial_legacy, c_legacy_schema), [])
 
 
 if __name__ == "__main__":
