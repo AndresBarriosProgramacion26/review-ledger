@@ -48,6 +48,7 @@ DEFAULT_ESCALATION_SEVERITIES: frozenset[str] = frozenset({"critical", "high", "
 DEFAULT_SAMPLE_SIZE: int = 1
 DEFAULT_KNOWN = Path("reviews/known-invalid.json")
 SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z", re.ASCII)
+JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 _OPEN_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _CLOSE_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
@@ -798,8 +799,157 @@ def scan(
     return lines, errors
 
 
+def _shared_schema_defs() -> dict[str, Any]:
+    """Return shared JSON Schema Draft 2020-12 ``$defs`` matching ``validate()``."""
+    return {
+        "non_empty_text": {
+            "type": "string",
+            "pattern": r"\S",
+        },
+        "short_id": {
+            "type": "string",
+            "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+        },
+        "file_line": {
+            "type": "string",
+            "pattern": (
+                r"^(?:none|[^\u0000-\u0020:](?:[^\u0000-\u001f:]*[^\u0000-\u0020:])?"
+                r"(?::[1-9][0-9]*(?:-[1-9][0-9]*)?)?)$"
+            ),
+            "description": (
+                "File location ('none', 'path', 'path:line', or 'path:start-end'); "
+                "when a range is given, start must be <= end."
+            ),
+        },
+        "finding": {
+            "type": "object",
+            "required": ["finding_id", "file_line", "severity", "claim", "verdict", "patch"],
+            "properties": {
+                "finding_id": {"$ref": "#/$defs/short_id"},
+                "file_line": {"$ref": "#/$defs/file_line"},
+                "severity": {"type": "string", "enum": list(SEVERITIES)},
+                "claim": {"$ref": "#/$defs/non_empty_text"},
+                "verdict": {"type": "string", "enum": list(FINDING_VERDICTS)},
+                "patch": {"type": ["string", "null"]},
+                "decision_relevant": {"type": "boolean"},
+            },
+        },
+    }
+
+
+def findings_json_schema() -> dict[str, Any]:
+    """Return a JSON Schema Draft 2020-12 definition for ``review-findings/1`` records."""
+    return {
+        "$schema": JSON_SCHEMA_DRAFT,
+        "$id": "urn:review-ledger:schema:review-findings:1",
+        "title": FINDINGS_SCHEMA,
+        "description": (
+            "Structured findings emitted by Reviewer A. "
+            "All finding_id entries must be unique and file_line ranges must satisfy start <= end."
+        ),
+        "type": "object",
+        "required": ["schema", "review_id", "reader", "subject", "findings"],
+        "properties": {
+            "schema": {"const": FINDINGS_SCHEMA},
+            "review_id": {"$ref": "#/$defs/short_id"},
+            "reader": {"$ref": "#/$defs/non_empty_text"},
+            "subject": {
+                "type": "object",
+                "required": ["commit", "files"],
+                "properties": {
+                    "commit": {"$ref": "#/$defs/non_empty_text"},
+                    "files": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"$ref": "#/$defs/non_empty_text"},
+                    },
+                },
+            },
+            "findings": {
+                "type": "array",
+                "description": "Findings with unique finding_id values.",
+                "items": {"$ref": "#/$defs/finding"},
+            },
+        },
+        "$defs": _shared_schema_defs(),
+    }
+
+
+def checks_json_schema(*, legacy: bool = False) -> dict[str, Any]:
+    """Return a JSON Schema Draft 2020-12 definition for ``review-checks/1`` records."""
+    defs = _shared_schema_defs()
+    defs["sha256_hex"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    defs["commit_hex"] = {"type": "string", "pattern": "^[0-9a-f]{7,64}$"}
+    defs["check"] = {
+        "type": "object",
+        "required": ["finding_id", "verdict", "reason"],
+        "properties": {
+            "finding_id": {"$ref": "#/$defs/short_id"},
+            "verdict": {"type": "string", "enum": list(CHECK_VERDICTS)},
+            "reason": {"$ref": "#/$defs/non_empty_text"},
+            "file_line": {"$ref": "#/$defs/file_line"},
+        },
+    }
+    required = ["schema", "review_id", "reader", "checks_review"]
+    if not legacy:
+        required.extend(["findings_sha256", "subject_commit"])
+    required.extend(["checks", "new_findings"])
+
+    schema: dict[str, Any] = {
+        "$schema": JSON_SCHEMA_DRAFT,
+        "$id": "urn:review-ledger:schema:review-checks:1",
+        "title": CHECKS_SCHEMA,
+        "description": (
+            "Structured verification checks emitted by Reviewer B. "
+            "Entries in checks and new_findings must each have unique finding_id values, "
+            "and file_line ranges must satisfy start <= end."
+        ),
+        "type": "object",
+        "required": required,
+        "properties": {
+            "schema": {"const": CHECKS_SCHEMA},
+            "review_id": {"$ref": "#/$defs/short_id"},
+            "reader": {"$ref": "#/$defs/non_empty_text"},
+            "checks_review": {"$ref": "#/$defs/short_id"},
+            "findings_sha256": {"$ref": "#/$defs/sha256_hex"},
+            "subject_commit": {"$ref": "#/$defs/commit_hex"},
+            "checks": {
+                "type": "array",
+                "description": "Checks with unique finding_id values.",
+                "items": {"$ref": "#/$defs/check"},
+            },
+            "new_findings": {
+                "type": "array",
+                "description": "New findings with unique finding_id values.",
+                "items": {"$ref": "#/$defs/finding"},
+            },
+        },
+        "$defs": defs,
+    }
+    if legacy:
+        schema["dependentRequired"] = {
+            "findings_sha256": ["subject_commit"],
+            "subject_commit": ["findings_sha256"],
+        }
+    return schema
+
+
+def export_schemas(which: str = "all", *, legacy: bool = False) -> dict[str, Any]:
+    """Return exported Draft 2020-12 JSON Schema definitions for findings and/or checks."""
+    if which in ("findings", FINDINGS_SCHEMA):
+        return findings_json_schema()
+    if which in ("checks", CHECKS_SCHEMA):
+        return checks_json_schema(legacy=legacy)
+    if which == "all":
+        return {
+            FINDINGS_SCHEMA: findings_json_schema(),
+            CHECKS_SCHEMA: checks_json_schema(legacy=legacy),
+        }
+    raise FormatError(f"unknown schema selection {which!r}")
+
+
 def register_subparsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Attach ``check``, ``extract``, ``triage``, ``scan``, and ``answer`` subcommands."""
+    """Attach ``check``, ``extract``, ``triage``, ``scan``, ``answer``, and ``schema`` subcommands."""
     p_check = subparsers.add_parser("check", help="validate one or more findings/checks records")
     p_check.add_argument("paths", nargs="+", type=Path)
 
@@ -847,8 +997,17 @@ def register_subparsers(subparsers: argparse._SubParsersAction[argparse.Argument
     p_answer.add_argument("path", type=Path)
     p_answer.add_argument("--id", required=True, help="expected review_id")
     p_answer.add_argument("--commit", help="expected subject commit prefix (>= 7 hex chars)")
+    p_schema = subparsers.add_parser(
+        "schema", help="print JSON Schema Draft 2020-12 definitions for findings and checks",
+    )
+    p_schema.add_argument(
+        "--schema",
+        choices=("all", "findings", "checks"),
+        default="all",
+        help="which schema definition to export (default: all)",
+    )
     p_scan.add_argument("--generated", action="store_true", help="strictly validate records by filename ID")
-    for command in (p_check, p_extract, p_triage, p_scan, p_answer):
+    for command in (p_check, p_extract, p_triage, p_scan, p_answer, p_schema):
         command.add_argument("--legacy", action="store_true", help="allow unbound historical checks records")
 
 
@@ -932,6 +1091,10 @@ def dispatch(args: argparse.Namespace) -> int:
                 _atomic_write_text(args.json, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
             if not args.md:
                 sys.stdout.write(md)
+            return 0
+        if cmd == "schema":
+            payload = export_schemas(args.schema, legacy=args.legacy)
+            sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
             return 0
     except (FormatError, ValueError, OSError, BriefError) as exc:
         print(f"error: {exc}", file=sys.stderr)

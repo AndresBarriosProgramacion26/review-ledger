@@ -91,6 +91,30 @@ class CliTests(unittest.TestCase):
             # Reversed argument order fails
             self.assertEqual(self.run_cli("triage", "triage", str(c_example), str(f_example)).returncode, 1)
 
+    def test_triage_schema_subcommand(self) -> None:
+        all_res = self.run_cli("triage", "schema")
+        self.assertEqual(all_res.returncode, 0, all_res.stderr)
+        all_doc = json.loads(all_res.stdout)
+        self.assertEqual(set(all_doc), {triage.FINDINGS_SCHEMA, triage.CHECKS_SCHEMA})
+        self.assertEqual(all_doc[triage.FINDINGS_SCHEMA]["$schema"], triage.JSON_SCHEMA_DRAFT)
+        self.assertEqual(all_doc[triage.CHECKS_SCHEMA]["$schema"], triage.JSON_SCHEMA_DRAFT)
+
+        f_res = self.run_cli("triage", "schema", "--schema", "findings")
+        self.assertEqual(f_res.returncode, 0, f_res.stderr)
+        f_doc = json.loads(f_res.stdout)
+        self.assertEqual(f_doc["title"], triage.FINDINGS_SCHEMA)
+
+        c_res = self.run_cli("triage", "schema", "--schema", "checks")
+        self.assertEqual(c_res.returncode, 0, c_res.stderr)
+        c_doc = json.loads(c_res.stdout)
+        self.assertIn("findings_sha256", c_doc["required"])
+
+        c_legacy_res = self.run_cli("triage", "schema", "--schema", "checks", "--legacy")
+        self.assertEqual(c_legacy_res.returncode, 0, c_legacy_res.stderr)
+        c_legacy_doc = json.loads(c_legacy_res.stdout)
+        self.assertNotIn("findings_sha256", c_legacy_doc["required"])
+        self.assertIn("dependentRequired", c_legacy_doc)
+
     def test_brief_cli_dispatch_in_process(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
