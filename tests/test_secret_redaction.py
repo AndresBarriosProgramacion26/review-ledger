@@ -1,4 +1,4 @@
-"""Regression tests for AG-RL-2 correctness and security findings."""
+"""Regression tests for secret redaction and related security checks."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ GROK_RESPONSE = {
 
 
 def test_ancestor_symlink_allowed_while_target_and_nested_symlinks_rejected(tmp_path, monkeypatch):
-    """AG-RL-2 §1.1: OS/workspace ancestor symlinks pass; target and below-root symlinks fail."""
+    """OS/workspace ancestor symlinks pass; target and below-root symlinks fail."""
     real_dir = tmp_path / "real"
     real_dir.mkdir()
     sym_dir = tmp_path / "var"
@@ -93,7 +93,7 @@ def test_ancestor_symlink_allowed_while_target_and_nested_symlinks_rejected(tmp_
 
 
 def test_actions_skip_same_as_skips_brief_omitting_boolean_tools(tmp_path, monkeypatch):
-    """AG-RL-2 §1.2: omitting boolean tool keys matches false in _model_settings and Actions."""
+    """Omitting boolean tool keys matches false in _model_settings and Actions."""
     root = tmp_path / "repo"
     queue, sent = offline_queue(root, monkeypatch, [RESPONSE])
     put(queue / "briefs/T1.md", BRIEF.replace("code_execution: true", "code_execution: false"))
@@ -132,7 +132,7 @@ def test_actions_skip_same_as_skips_brief_omitting_boolean_tools(tmp_path, monke
 
 
 def test_policy_provider_skip_same_as_and_clean_workspace_provenance(tmp_path, monkeypatch):
-    """AG-RL-2 §1.3: _baseline_fingerprint honors policy_provider for skip-same-as and dirty check."""
+    """_baseline_fingerprint honors policy_provider for skip-same-as and dirty check."""
     root = tmp_path / "repo"
     queue = root / "reviews/queue"
     put(root / "data/a.txt", "clean committed content")
@@ -167,7 +167,7 @@ def test_policy_provider_skip_same_as_and_clean_workspace_provenance(tmp_path, m
 
 
 def test_triage_scan_with_root_ignores_cwd_known_invalid(tmp_path, monkeypatch):
-    """AG-RL-2 §1.4: triage scan --root checks <root>/reviews/known-invalid.json, not cwd."""
+    """Triage scan --root checks <root>/reviews/known-invalid.json, not cwd."""
     cwd_repo = tmp_path / "cwd_repo"
     put(cwd_repo / "reviews/known-invalid.json", '{"records":[]}')
     other_repo = tmp_path / "other_repo"
@@ -179,7 +179,7 @@ def test_triage_scan_with_root_ignores_cwd_known_invalid(tmp_path, monkeypatch):
 
 
 def test_triage_revision_scan_errors_on_missing_or_file_target(tmp_path):
-    """AG-RL-2 §1.5: triage scan --revision errors when target path is missing or not a directory."""
+    """Triage scan --revision errors when target path is missing or not a directory."""
     root = tmp_path / "repo"
     fixture_records(root / "records")
     sha = commit_snapshot(root)
@@ -192,7 +192,7 @@ def test_triage_revision_scan_errors_on_missing_or_file_target(tmp_path):
 
 
 def test_local_brief_run_succeeds_without_git_on_path(tmp_path, monkeypatch):
-    """AG-RL-2 §1.6: local brief run succeeds when git is absent without --revision/--skip-same-as."""
+    """Local brief run succeeds when git is absent without --revision/--skip-same-as."""
     root = tmp_path / "repo"
     queue, sent = offline_queue(root, monkeypatch, [RESPONSE])
     policy = put(tmp_path / "policy.json", '{"provider":"gemini","attachments":["data/a.txt"]}')
@@ -208,7 +208,7 @@ def test_local_brief_run_succeeds_without_git_on_path(tmp_path, monkeypatch):
 
 
 def test_queued_probe_runs_when_answer_file_is_empty(tmp_path, monkeypatch):
-    """AG-RL-2 §1.7: queued mode: probe brief with a 0-byte <ID>.md is treated as unanswered."""
+    """Queued mode: probe brief with a 0-byte <ID>.md is treated as unanswered."""
     root = tmp_path / "repo"
     queue = root / "reviews/queue"
     put(queue / "briefs/P1.md", "---\nmode: probe\n---\n")
@@ -243,7 +243,7 @@ def test_queued_probe_runs_when_answer_file_is_empty(tmp_path, monkeypatch):
     ],
 )
 def test_front_matter_quoted_secrets_rejected_in_run_queue(tmp_path, monkeypatch, front_matter_line):
-    """AG-RL-2 §2.1: YAML-escaped credentials in front-matter system:/note: are caught after parsing."""
+    """YAML-escaped credentials in front-matter system:/note: are caught after parsing."""
     root = tmp_path / "repo"
     queue, sent = offline_queue(root, monkeypatch, [RESPONSE])
     put(
@@ -256,7 +256,7 @@ def test_front_matter_quoted_secrets_rejected_in_run_queue(tmp_path, monkeypatch
 
 
 def test_direct_run_answer_rejects_secret_in_meta_system(tmp_path, monkeypatch):
-    """AG-RL-2 §2.1: direct run_answer() rejects credentials in meta['system']."""
+    """Direct run_answer() rejects credentials in meta['system']."""
     root = tmp_path / "repo"
     queue, sent = offline_queue(root, monkeypatch, [RESPONSE])
     brief_path = put(queue / "briefs/T1.md", "---\nmodel: gemini-2.5-flash\n---\n\nReview.\n")
@@ -275,7 +275,7 @@ def test_direct_run_answer_rejects_secret_in_meta_system(tmp_path, monkeypatch):
 
 
 def test_streamed_split_secret_in_gemini_thought_and_partial_redacted(tmp_path, monkeypatch):
-    """AG-RL-2 §2.2: credentials split across Gemini thought chunks are redacted in saved records."""
+    """Credentials split across Gemini thought chunks are redacted in saved records."""
     part_a = "AIzaSySplitPartOne01"
     part_b = "SplitPartTwo2345678"
     assert len(part_a + part_b) == 39
@@ -333,7 +333,7 @@ def test_streamed_split_secret_in_gemini_thought_and_partial_redacted(tmp_path, 
 
 
 def test_streamed_split_secret_in_grok_refusal_redacted(tmp_path, monkeypatch):
-    """AG-RL-2 §2.2: credentials split across Grok refusal delta chunks are redacted."""
+    """Credentials split across Grok refusal delta chunks are redacted."""
     part_a = "xai-SplitRefusalPartOne"
     part_b = "RefusalPartTwo123456"
 
@@ -364,7 +364,7 @@ def test_streamed_split_secret_in_grok_refusal_redacted(tmp_path, monkeypatch):
 
 
 def test_run_probe_redacts_other_provider_key_from_passed_environ(tmp_path, monkeypatch, capsys):
-    """AG-RL-2 §2.3: run_probe forwards custom environ into SecretFilter."""
+    """run_probe forwards custom environ into SecretFilter."""
     root = tmp_path / "repo"
     queue = root / "reviews/queue"
     put(queue / "briefs/P1.md", "---\nmode: probe\n---\n")
