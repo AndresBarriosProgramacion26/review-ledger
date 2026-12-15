@@ -2,8 +2,10 @@
 
 ## 0.1.1 (2026-12-15)
 
-Documentation release. The brief runner, record formats and triage behaviour are the same as in 0.1.0.
+Small feature release.
 
+- New `review-ledger triage schema` command prints JSON Schema Draft 2020-12 definitions for both record formats (#11, thanks @techkayacodes).
+- Clearer test names and a fixed placeholder sentence in the example brief (#12, thanks @pragyaonherlaptop).
 - README opens with a short pitch, badges and a sample triage, and installs from PyPI.
 - README links are absolute, so they work on the PyPI project page.
 - README adds Related tools and Contributing sections that point to the good first issues.
