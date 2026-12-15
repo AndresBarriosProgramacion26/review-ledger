@@ -1,8 +1,30 @@
 # review-ledger
 
-Immutable, Git-versioned LLM code and research reviews with SHA-256 provenance and low-cost cross-checking across reviewers.
+[![PyPI](https://img.shields.io/pypi/v/review-ledger)](https://pypi.org/project/review-ledger/)
+[![Python](https://img.shields.io/pypi/pyversions/review-ledger)](https://pypi.org/project/review-ledger/)
+[![CI](https://github.com/javadzareei/review-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/javadzareei/review-ledger/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/javadzareei/review-ledger/blob/main/LICENSE)
 
-`review-ledger` runs on **Python 3.11+ using only the Python standard library at runtime**.
+**Two LLMs review your code and check each other. You only read where they disagree.**
+
+One AI review is cheap but often wrong, and reading every line of every answer defeats the point.
+`review-ledger` sends a review brief to one model, has a second model check each finding against the
+same source files, and prints a short triage of what a human must look at. Every brief, attachment and
+answer is stored in Git with SHA-256 hashes, so you can show later exactly what was reviewed and said.
+
+Here is the triage for a sample review (4 findings, 1 new finding from the checker):
+
+| Id | Severity | Claim | Checker | Why you see it |
+| --- | --- | --- | --- | --- |
+| REV-001-F1 | high | Retry loop ignores Retry-After header on 503 | disagree | reviewers disagree |
+| REV-001-F4 | info | Public API change needs a minor version bump | agree | marked decision-relevant |
+| CHK-001-N1 | medium | No upper bound on backoff when Retry-After exceeds the run budget | new | raised by the checker |
+
+The accepted and unverifiable findings are listed separately below the escalated ones. The triage part
+runs offline; sending briefs needs a Gemini or xAI (Grok) API key today. More providers are open as
+[good first issues](https://github.com/javadzareei/review-ledger/labels/good%20first%20issue).
+
+Python 3.11+, standard library only at runtime: `pip install review-ledger`.
 
 ## How it works
 
@@ -34,14 +56,15 @@ Instead of trusting one AI review or reading every line of every model response,
 
 ## Installation
 
-Clone the repository and install the package:
+```bash
+pip install review-ledger
+```
+
+The offline quickstart below uses the example records in the repository, so clone it as well:
 
 ```bash
 git clone https://github.com/javadzareei/review-ledger.git
 cd review-ledger
-
-# Standard install (runtime only)
-python -m pip install .
 
 # Or editable install with dev tools (pytest, ruff)
 python -m pip install -e ".[dev]"
@@ -74,7 +97,7 @@ review-ledger triage answer examples/records/REV-001.findings.md --id REV-001 --
 
 #### Sample triage output
 
-Running `review-ledger triage triage examples/records/REV-001.findings.md examples/records/CHK-001.checks.md` produces (also saved at [`examples/answers/CHK-001.triage.md`](examples/answers/CHK-001.triage.md)):
+Running `review-ledger triage triage examples/records/REV-001.findings.md examples/records/CHK-001.checks.md` produces (also saved at [`examples/answers/CHK-001.triage.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/answers/CHK-001.triage.md)):
 
 ```markdown
 # Triage of REV-001 checked by CHK-001
@@ -149,11 +172,11 @@ Use `--output-dir` to direct all generated files to a separate directory you tru
 **Model precedence:** No model identifier is hard-coded. `review-ledger` resolves the model in strict order: (1) `model:` in brief front matter, (2) `--model` on the CLI, (3) `model` in `<queue>/config.json`, (4) `REVIEW_LEDGER_MODEL`, (5) the provider's model env var (`GEMINI_MODEL` for Gemini, `XAI_MODEL` for Grok). `examples/briefs/REV-001.md` leaves `model:` commented out so `REVIEW_LEDGER_MODEL` takes effect; if you uncomment `model:` inside a brief, it overrides `--model`, `config.json`, and `REVIEW_LEDGER_MODEL`.
 
 **Where results are written:**
-- `reviews/queue/answers/REV-001.md` — rendered Markdown with YAML-compatible provenance front matter (`brief_sha256`, `response_json_sha256`, attached file hashes, model version, token usage, attempts). See [`examples/answers/REV-001.md`](examples/answers/REV-001.md) for a complete sample.
+- `reviews/queue/answers/REV-001.md` — rendered Markdown with YAML-compatible provenance front matter (`brief_sha256`, `response_json_sha256`, attached file hashes, model version, token usage, attempts). See [`examples/answers/REV-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/answers/REV-001.md) for a complete sample.
 - `reviews/queue/answers/REV-001.response.json` — the winning attempt’s raw API response chunks (including thought parts or encrypted reasoning omitted from the Markdown view).
 - `reviews/queue/answers/REV-001.failed.json` — written on failure with error details, attempt log, and any partial/empty responses; automatically deleted once a later run succeeds. The individual attempts remain in `answers/.runs/`.
 
-**Second pass (Reviewer B):** The checks record must copy the exact findings-file SHA-256 from its attachment header into `findings_sha256` and copy the findings `subject.commit` into `subject_commit`. Copy [`examples/briefs/CHK-001.md`](examples/briefs/CHK-001.md) to `reviews/queue/briefs/CHK-001.md`, attach `reviews/queue/answers/REV-001.md` plus the reviewed source files, explicitly approve each attachment in the external policy, run `review-ledger brief run --policy "$policy"`, and then run `review-ledger triage scan reviews/queue/answers --generated --write` to generate `CHK-001.triage.md`.
+**Second pass (Reviewer B):** The checks record must copy the exact findings-file SHA-256 from its attachment header into `findings_sha256` and copy the findings `subject.commit` into `subject_commit`. Copy [`examples/briefs/CHK-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/briefs/CHK-001.md) to `reviews/queue/briefs/CHK-001.md`, attach `reviews/queue/answers/REV-001.md` plus the reviewed source files, explicitly approve each attachment in the external policy, run `review-ledger brief run --policy "$policy"`, and then run `review-ledger triage scan reviews/queue/answers --generated --write` to generate `CHK-001.triage.md`.
 
 **Probing available models:**
 
@@ -165,7 +188,7 @@ review-ledger brief probe
 review-ledger brief probe --provider grok
 ```
 
-`brief probe` lists models accessible to the active provider's API key (up to 8 candidate text models, plus any `--extra-model` IDs first), sends each a tiny plain-text check and a code-execution check, and prints a Markdown summary table to stdout (pass `--out-dir DIR` to also write `<id>.md` and `<id>.response.json`). To run a probe through the Git queue and commit the results under `<queue>/answers/`, queue a brief with `mode: probe` instead (see [`examples/briefs/PROBE-001.md`](examples/briefs/PROBE-001.md)).
+`brief probe` lists models accessible to the active provider's API key (up to 8 candidate text models, plus any `--extra-model` IDs first), sends each a tiny plain-text check and a code-execution check, and prints a Markdown summary table to stdout (pass `--out-dir DIR` to also write `<id>.md` and `<id>.response.json`). To run a probe through the Git queue and commit the results under `<queue>/answers/`, queue a brief with `mode: probe` instead (see [`examples/briefs/PROBE-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/briefs/PROBE-001.md)).
 
 ## Providers
 
@@ -180,7 +203,7 @@ review-ledger brief probe --provider grok
 
 ## Sample rendered answer
 
-When `brief run` succeeds, `<queue>/answers/<ID>.md` starts with a provenance header followed by the rendered response body (full example in [`examples/answers/REV-001.md`](examples/answers/REV-001.md)):
+When `brief run` succeeds, `<queue>/answers/<ID>.md` starts with a provenance header followed by the rendered response body (full example in [`examples/answers/REV-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/answers/REV-001.md)):
 
 ```markdown
 ---
@@ -219,7 +242,7 @@ Run `review-ledger --version` to print the installed version, or pass `-h` to an
 
 If `<queue>/config.json` exists (or `--config PATH` is passed to `brief run`), `review-ledger brief run` loads queue-wide defaults from it.
 
-Gemini example ([`examples/config.json`](examples/config.json)):
+Gemini example ([`examples/config.json`](https://github.com/javadzareei/review-ledger/blob/main/examples/config.json)):
 
 ```json
 {
@@ -233,7 +256,7 @@ Gemini example ([`examples/config.json`](examples/config.json)):
 }
 ```
 
-Grok (xAI) example ([`examples/config.grok.json`](examples/config.grok.json)):
+Grok (xAI) example ([`examples/config.grok.json`](https://github.com/javadzareei/review-ledger/blob/main/examples/config.grok.json)):
 
 ```json
 {
@@ -340,7 +363,7 @@ Briefs live at `<queue>/briefs/<ID>.md` (filenames must match `^[A-Za-z0-9][A-Za
 - **A brief failed or exited `3` — how do I inspect and retry it?**
   Open `<queue>/answers/<ID>.failed.json` to inspect `error`, `service_busy`, `attempts`, and any saved `partial_responses` or `empty_responses`. A failed attempt leaves the current fingerprint due: simply re-run `review-ledger brief run` (in Actions, dispatch the approved commit with the brief ID). Once a later run succeeds, `review-ledger` automatically removes the stale `<ID>.failed.json`.
 - **The LLM returned malformed JSON in an immutable answer — how do I keep `triage scan` green?**
-  Do not edit the recorded answer in place. Compute its SHA-256 (`sha256sum path/to/file.md`) and add an entry to `reviews/known-invalid.json` (see [`examples/known-invalid.json`](examples/known-invalid.json)). `triage scan` pins the normalized path (relative paths start at the working directory) and the exact 64-hex SHA-256. Copying or editing the record invalidates the exception.
+  Do not edit the recorded answer in place. Compute its SHA-256 (`sha256sum path/to/file.md`) and add an entry to `reviews/known-invalid.json` (see [`examples/known-invalid.json`](https://github.com/javadzareei/review-ledger/blob/main/examples/known-invalid.json)). `triage scan` pins the normalized path (relative paths start at the working directory) and the exact 64-hex SHA-256. Copying or editing the record invalidates the exception.
 - **Exit code `2` on `brief run`:**
   Check stderr (or GitHub Actions annotations) for: missing `GEMINI_API_KEY` or `XAI_API_KEY`; `no model configured` (set `REVIEW_LEDGER_MODEL`, `GEMINI_MODEL`/`XAI_MODEL`, `--model`, `<queue>/config.json`, or `model:`); missing, unapproved or denied `attach:` path (including symlinks, `..`, or `attach_max_chars` exceeded); invalid front matter (`thinking: off` is rejected on non-`gemini-2.*` models; `url_context: true` or numeric `thinking` budgets are rejected on `grok`; `mode: answer` requires a non-empty prompt).
 - **Why was my brief skipped (`no brief is waiting for an answer`)?**
@@ -350,12 +373,22 @@ Briefs live at `<queue>/briefs/<ID>.md` (filenames must match `^[A-Za-z0-9][A-Za
 
 ## Documentation
 
-- [Design and architecture](docs/DESIGN.md)
-- [Roadmap and good first issues](ROADMAP.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing guide](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Workflow, brief, config, and record templates](examples/)
+- [Design and architecture](https://github.com/javadzareei/review-ledger/blob/main/docs/DESIGN.md)
+- [Roadmap and good first issues](https://github.com/javadzareei/review-ledger/blob/main/ROADMAP.md)
+- [Changelog](https://github.com/javadzareei/review-ledger/blob/main/CHANGELOG.md)
+- [Contributing guide](https://github.com/javadzareei/review-ledger/blob/main/CONTRIBUTING.md)
+- [Security policy](https://github.com/javadzareei/review-ledger/blob/main/SECURITY.md)
+- [Workflow, brief, config, and record templates](https://github.com/javadzareei/review-ledger/tree/main/examples)
+
+## Related tools
+
+- [coordledger](https://github.com/javadzareei/coordledger): a fail-closed "may I run this?" gate for AI
+  agents and people sharing one machine.
+
+## Contributing
+
+Provider adapters (OpenAI-compatible, Anthropic) are the most wanted contributions. See the
+[good first issues](https://github.com/javadzareei/review-ledger/labels/good%20first%20issue) and [CONTRIBUTING.md](https://github.com/javadzareei/review-ledger/blob/main/CONTRIBUTING.md).
 
 ## AI use
 
@@ -363,4 +396,4 @@ The code, tests, and documentation were written with AI coding agents and review
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/javadzareei/review-ledger/blob/main/LICENSE).

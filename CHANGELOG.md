@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1 (2026-12-15)
+
+Documentation release. The brief runner, record formats and triage behaviour are the same as in 0.1.0.
+
+- README opens with a short pitch, badges and a sample triage, and installs from PyPI.
+- README links are absolute, so they work on the PyPI project page.
+- README adds Related tools and Contributing sections that point to the good first issues.
+- The Grok provider's User-Agent reports the new version.
+
 ## 0.1.0 (2026-12-07)
 
 - Provider-neutral Markdown brief runner (`review-ledger brief run`, `review-ledger brief probe`) with Gemini REST and Grok (xAI) Responses API transports, model fallback chains, wall-clock run budgets, and Git-ref deduplication (`--skip-same-as`).
