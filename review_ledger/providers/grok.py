@@ -37,7 +37,7 @@ from review_ledger.providers.base import (
 
 API_BASE = "https://api.x.ai/v1"
 TERMS_URL = "https://x.ai/legal/terms-of-service-enterprise"
-USER_AGENT = "review-ledger/0.1.0"
+USER_AGENT = "review-ledger/0.1.1"
 USD_TICKS_PER_DOLLAR: float = 1e10
 
 IDLE_TIMEOUT: float = 240.0     # Streamed answers: max silence between SSE events
