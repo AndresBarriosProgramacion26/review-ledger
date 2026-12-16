@@ -188,7 +188,7 @@ review-ledger brief probe
 review-ledger brief probe --provider grok
 ```
 
-`brief probe` lists models accessible to the active provider's API key (up to 8 candidate text models, plus any `--extra-model` IDs first), sends each a tiny plain-text check and a code-execution check, and prints a Markdown summary table to stdout (pass `--out-dir DIR` to also write `<id>.md` and `<id>.response.json`). To run a probe through the Git queue and commit the results under `<queue>/answers/`, queue a brief with `mode: probe` instead (see [`examples/briefs/PROBE-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/briefs/PROBE-001.md)).
+`brief probe` lists models accessible to the active provider's API key (up to 8 candidate text models, plus any `--extra-model` IDs first), sends each a tiny plain-text check and a code-execution check, and prints a Markdown summary table to stdout (pass `--out-dir DIR` to also write `<id>.md` and `<id>.response.json`). Use `--id ID` with `--out-dir` to name these files. To run a probe through the Git queue and commit the results under `<queue>/answers/`, queue a brief with `mode: probe` instead (see [`examples/briefs/PROBE-001.md`](https://github.com/javadzareei/review-ledger/blob/main/examples/briefs/PROBE-001.md)).
 
 ## Providers
 

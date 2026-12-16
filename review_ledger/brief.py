@@ -1515,6 +1515,9 @@ def run_direct_probe(
     if not math.isfinite(budget_minutes) or budget_minutes < 0:
         report_error("--budget-minutes must be a finite non-negative number", environ=env)
         return 2
+    if probe_id is not None and out_dir is None:
+        report_error("--id requires --out-dir", environ=env)
+        return 2
     if probe_id is not None and not BRIEF_ID.fullmatch(probe_id):
         report_error(f"bad probe id {probe_id!r}", environ=env)
         return 2
