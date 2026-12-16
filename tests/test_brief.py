@@ -798,6 +798,12 @@ class QueueTests(unittest.TestCase):
         self.assertRegex(md, r"\| gemini-3\.8-flash \| 200 \| 0\.0 \| no answer \|")
         self.assertRegex(md, r"\| gemini-3\.6-flash \| 200 \| 0\.0 \| 200 \| True \| True \| 30 \|")
 
+    def test_probe_id_requires_output_directory(self) -> None:
+        errors = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), redirect_stderr(errors):
+            self.assertEqual(brief.main(["probe", "--id", "P1"]), 2)
+        self.assertIn("--id requires --out-dir", errors.getvalue())
+
     def test_direct_probe_cli_and_output_files(self) -> None:
         listing = {
             "models": [
